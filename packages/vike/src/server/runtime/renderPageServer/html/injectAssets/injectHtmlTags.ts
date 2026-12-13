@@ -4,6 +4,7 @@ export { injectHtmlTags }
 export { injectHtmlTagsUsingStream }
 export { createHtmlHeadIfMissing }
 export { joinHtmlTags }
+export { splitAtHtmlEnd }
 
 // Only needed for unit tests
 export { injectAtOpeningTag }
@@ -52,13 +53,9 @@ function injectHtmlFragment(position: Position, htmlFragment: string, htmlString
     return htmlString
   }
   if (position === 'HTML_END') {
-    if (tagClosingExists('body', htmlString)) {
-      return injectAtClosingTag('body', htmlString, htmlFragment)
-    }
-    if (tagClosingExists('html', htmlString)) {
-      return injectAtClosingTag('html', htmlString, htmlFragment)
-    }
-    return htmlString + '\n' + htmlFragment
+    const tag = getHtmlEndTag(htmlString)
+    if (!tag) return htmlString + '\n' + htmlFragment
+    return injectAtClosingTag(tag, htmlString, htmlFragment)
   }
   assert(false)
 }
@@ -86,21 +83,28 @@ function injectAtOpeningTag(tag: 'head' | 'html' | '!doctype', htmlString: strin
 }
 
 function injectAtClosingTag(tag: 'body' | 'html', htmlString: string, htmlFragment: string): string {
-  const tagClosing = getTagClosing(tag)
-  const matches = htmlString.match(tagClosing)
-  assert(matches && matches.length >= 1)
-  const tagInstance = matches[0]
-  assert(tagInstance)
-  const htmlParts = htmlString.split(tagInstance)
-  assert(htmlParts.length >= 2)
+  const parts = splitAtTagClosing(tag, htmlString)
+  assert(parts)
+  const [before, after] = parts
+  return before + injectBreakLines(htmlFragment, before, after) + after
+}
 
-  // Insert `htmlFragment` before last `tagClosing`
-  const before = slice(htmlParts, 0, -1).join(tagInstance)
-  const after = tagInstance + slice(htmlParts, -1, 0)
-
-  htmlFragment = injectBreakLines(htmlFragment, before, after)
-
-  return before + htmlFragment + after
+// Where Vike injects at the end of the HTML: before `</body>`, else before `</html>`
+function getHtmlEndTag(htmlString: string): null | 'body' | 'html' {
+  if (tagClosingExists('body', htmlString)) return 'body'
+  if (tagClosingExists('html', htmlString)) return 'html'
+  return null
+}
+function splitAtHtmlEnd(htmlString: string): null | [string, string] {
+  const tag = getHtmlEndTag(htmlString)
+  return tag && splitAtTagClosing(tag, htmlString)
+}
+// Before the last closing tag
+function splitAtTagClosing(tag: 'body' | 'html', htmlString: string): null | [string, string] {
+  const matches = [...htmlString.matchAll(new RegExp(getTagClosing(tag), 'gi'))]
+  const i = matches.at(-1)?.index
+  if (i === undefined) return null
+  return [htmlString.slice(0, i), htmlString.slice(i)]
 }
 
 function injectBreakLines(htmlFragment: string, before: string, after: string) {
@@ -173,12 +177,13 @@ function tagClosingExists(tag: Tag, htmlString: string) {
   const tagClosingRE = getTagClosing(tag)
   return tagClosingRE.test(htmlString)
 }
+// As HTML parses tags: the tag name ends at whitespace, `/` or `>` (e.g. `<head\n  id=x>`, `</body >`)
 function getTagOpening(tag: Tag) {
-  const tagOpening = new RegExp(`<${tag}(>| [^>]*>)`, 'i')
+  const tagOpening = new RegExp(`<${tag}(?=[\\s/>])[^>]*>`, 'i')
   return tagOpening
 }
 function getTagClosing(tag: Tag) {
-  const tagClosing = new RegExp(`</${tag}>`, 'i')
+  const tagClosing = new RegExp(`</${tag}(?=[\\s/>])[^>]*>`, 'i')
   return tagClosing
 }
 

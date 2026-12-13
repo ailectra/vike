@@ -20,6 +20,7 @@ import { getPageContextClientSerialized, type PageContextSerialization } from '.
 import type { PageContextCreatedServer } from '../createPageContextServer.js'
 import type { StreamFromReactStreamingPackage } from './stream/react-streaming.js'
 import { inferNonceAttr, type PageContextCspNonce } from '../csp.js'
+import { splitAtHtmlEnd } from './injectAssets/injectHtmlTags.js'
 import '../../../assertEnvServer.js'
 
 type StreamedValuesHtml = {
@@ -80,7 +81,7 @@ async function getStreamedValuesHtml(pageContext: PageContextStreamedValuesHtml)
   return streamedValuesHtml.pending.join('')
 }
 
-// HTML stream: `htmlEnd` is what Vike appends after the HTML stream ended. The lines are sent before `</body>`.
+// HTML stream: `htmlEnd` is what Vike appends after the HTML stream ended. The lines are sent before `</body>` (else `</html>`).
 async function writeStreamedValuesHtmlAtStreamEnd(
   pageContext: PageContextStreamedValuesHtml,
   htmlEnd: string,
@@ -88,12 +89,11 @@ async function writeStreamedValuesHtmlAtStreamEnd(
 ): Promise<string> {
   const streamedValuesHtml = pageContext._streamedValuesHtml
   if (!streamedValuesHtml) return htmlEnd
-  let i = htmlEnd.lastIndexOf('</body>')
-  if (i === -1) i = htmlEnd.length
-  writeHtml(htmlEnd.slice(0, i) + streamedValuesHtml.pending.join(''))
+  const [before, after] = splitAtHtmlEnd(htmlEnd) ?? [htmlEnd, '']
+  writeHtml(before + streamedValuesHtml.pending.join(''))
   streamedValuesHtml.writeHtml = writeHtml
   await streamedValuesHtml.done.catch(() => {})
-  return htmlEnd.slice(i)
+  return after
 }
 
 // The HTML response was cancelled (e.g. the user closed the tab) or failed

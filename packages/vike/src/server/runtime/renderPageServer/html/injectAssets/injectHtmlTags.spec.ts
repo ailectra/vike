@@ -1,4 +1,4 @@
-import { injectAtOpeningTag, injectAtClosingTag } from './injectHtmlTags.js'
+import { injectAtOpeningTag, injectAtClosingTag, injectHtmlTags, createHtmlHeadIfMissing } from './injectHtmlTags.js'
 import { expect, describe, it } from 'vitest'
 
 const htmlHead1 = '<html><head></head></html>'
@@ -101,6 +101,24 @@ describe('injectHtmlTags', () => {
         </body>
       </html>"
     `,
+    )
+  })
+})
+
+describe('tags are found as HTML parses them', () => {
+  it('whatever their case, whitespace and attributes', () => {
+    const htmlHead = '<HTML>\n<head\n  id="h"></head>'
+    expect(createHtmlHeadIfMissing(htmlHead)).toBe(htmlHead)
+    const html = injectHtmlTags(
+      '<BODY ><p>a</p></BODY ></html >',
+      [{ htmlTag: tag2, position: 'HTML_END' }],
+      'HTML_END',
+    )
+    expect(html).toBe(`<BODY ><p>a</p>${tag2}</BODY ></html >`)
+  })
+  it("doesn't take a tag for another one that starts the same", () => {
+    expect(createHtmlHeadIfMissing('<html><header></header></html>')).toBe(
+      '<html><head></head><header></header></html>',
     )
   })
 })
