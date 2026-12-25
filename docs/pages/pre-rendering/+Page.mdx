@@ -83,6 +83,10 @@ The file is generated only if:
 
 > While generating the file, `pageContext.routeParams` is empty and `pageContext.data` is `undefined`. If rendering fails because of that (e.g. a `+title` function that uses `pageContext.data`), then Vike shows a warning and skips the file.
 
+> The page's URL is also unknown: `<head>` tags derived from it, such as `<link rel="canonical">`, contain `/product/__spa-fallback` and aren't updated on the client-side. We recommend omitting them for such pages.
+
+> With <Link href="/i18n">internationalization</Link>, a single file is generated for all locales (without `pageContext.locale`): make the URLs of each locale serve it, e.g. `/de/product/* /product/__spa-fallback.html 200`.
+
 ### Non-HTML files
 
 Pages can also generate non-HTML files (e.g. `/feed.atom`, `/sitemap.xml`, or images) by setting <Link href="/pageContext#content">`pageContext.content`</Link>. The file is written at the page's URL: `/feed.atom` => `dist/client/feed.atom`. See <Link href="/onRenderHtml#non-html-content" />.
