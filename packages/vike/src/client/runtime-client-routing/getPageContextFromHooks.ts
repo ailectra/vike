@@ -47,17 +47,18 @@ const clientHooks = ['guard', 'data', 'onBeforeRender'] as const
 
 type PageContextSerialized = {
   pageId: string
-  _hasPageContextFromServer: true
+  _hasPageContextFromServer: boolean
 }
 // Get `pageContext` values from `<script id="vike_pageContext" type="application/json">`
 function getPageContextFromHooksServer_firstRender(abortSignal: AbortSignal): PageContextSerialized & {
   routeParams: Record<string, string>
-  _hasPageContextFromServer: true
+  _hasPageContextFromServer: boolean
 } {
   const pageContextSerialized = getPageContextSerializedInHtml(abortSignal)
   processPageContextFromServer(pageContextSerialized)
   objectAssign(pageContextSerialized, {
-    _hasPageContextFromServer: true as const,
+    // __spa-fallback.html is rendered without knowing the URL => its pageContext doesn't apply to the current URL
+    _hasPageContextFromServer: !('_isSpaFallback' in pageContextSerialized),
   })
   return pageContextSerialized
 }

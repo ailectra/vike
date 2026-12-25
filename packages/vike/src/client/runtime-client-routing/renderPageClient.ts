@@ -314,7 +314,7 @@ async function renderEntry(
   // Handle routing result
   assert(pageContextFromRoute)
   assert(!('urlOriginal' in pageContextFromRoute)) // TO-DO/eventually: create helper assertPageContextFromHook()
-  if (isHydration) {
+  if (hasProp(pageContext, '_hasPageContextFromServer', 'true')) {
     // Set pageContext properties set by onBeforeRoute()
     // - But we skip pageId and routeParams because routing may have been aborted by a server-side `throw render()`
     const { pageId: _, routeParams: __, ...rest } = pageContextFromRoute
@@ -393,8 +393,7 @@ async function renderEntry(
   if (concurrency.abortIfOutdated()) return
 
   // Get pageContext from hooks (fetched from server, and/or directly called on the client-side)
-  if (isHydration) {
-    assert(hasProp(pageContext, '_hasPageContextFromServer', 'true'))
+  if (hasProp(pageContext, '_hasPageContextFromServer', 'true')) {
     let pageContextAugmented: Awaited<ReturnType<typeof getPageContextFromHooksClient_firstRender>>
     try {
       pageContextAugmented = await getPageContextFromHooksClient_firstRender(pageContext)

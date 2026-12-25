@@ -36,6 +36,7 @@ const passToClientBuiltInPageContext = [
   pageContextInitIsPassedToClient,
   'pageId',
   'routeParams',
+  '_isSpaFallback',
   'data', // for data() hook
 ]
 const pageToClientBuiltInPageContextError = ['pageProps', 'is404', 'isErrorPage']

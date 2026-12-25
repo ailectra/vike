@@ -62,6 +62,27 @@ For a page with a parameterized route (e.g. `/movie/@id`), you must use the <Lin
 
 <PreRenderDynamicRoutes />
 
+### SPA fallback
+
+If a page with a parameterized route has <Link href="/ssr">`ssr: false`</Link>, then Vike also generates a `__spa-fallback.html` file that can be served for any URL of that route. For example `/product/@id` => `dist/client/product/__spa-fallback.html`.
+
+It enables you to deploy the page to a static host without knowing all its URLs at build-time: the route parameters are resolved on the client-side.
+
+You need to configure your static host to serve that file. For example with [Netlify](https://docs.netlify.com/manage/routing/redirects/rewrites-proxies/):
+
+```
+# public/_redirects
+/product/* /product/__spa-fallback.html 200
+```
+
+> Make sure pre-rendered files take precedence, so that URLs you provide with <Link href="/onBeforePrerenderStart">`onBeforePrerenderStart()`</Link> are served with their own HTML. (It's the default with Netlify.)
+
+The file is generated only if:
+- The route is a <Link href="/route-string">Route String</Link> with exactly one parameter, at the end (e.g. `/product/@id`, but not `/product/@id/reviews`).
+- The page doesn't have any server-side `data()`, `onBeforeRender()`, `guard()`, or `onCreatePageContext()` hook. For example, use `+data.client.js` instead of `+data.js`.
+
+> While generating the file, `pageContext.routeParams` is empty and `pageContext.data` is `undefined`. If rendering fails because of that (e.g. a `+title` function that uses `pageContext.data`), then Vike shows a warning and skips the file.
+
 ### Non-HTML files
 
 Pages can also generate non-HTML files (e.g. `/feed.atom`, `/sitemap.xml`, or images) by setting <Link href="/pageContext#content">`pageContext.content`</Link>. The file is written at the page's URL: `/feed.atom` => `dist/client/feed.atom`. See <Link href="/onRenderHtml#non-html-content" />.

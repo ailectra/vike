@@ -38,7 +38,7 @@ import {
   setGlobalContext_prerenderContext,
 } from '../../server/runtime/globalContext.js'
 import { getPageContextRequestUrl } from '../../shared-server-client/getPageContextRequestUrl.js'
-import { getUrlFromRouteString } from '../../shared-server-client/route/resolveRouteString.js'
+import { analyzeRouteString, getUrlFromRouteString } from '../../shared-server-client/route/resolveRouteString.js'
 import { loadAndParseVirtualFilePageEntry } from '../../shared-server-client/page-configs/loadAndParseVirtualFilePageEntry.js'
 import { getErrorPageId, isErrorPage } from '../../shared-server-client/error-page.js'
 import { isAbortError } from '../../shared-server-client/route/abort.js'
@@ -50,7 +50,9 @@ import {
 } from '../../shared-server-client/hooks/getHook.js'
 import { noRouteMatch } from '../../shared-server-client/route/noRouteMatch.js'
 import type { PageConfigBuildTime } from '../../types/PageConfig.js'
+import { getConfigValueBuildTime } from '../../shared-server-client/page-configs/getConfigValueBuildTime.js'
 import { getVikeConfigInternal } from '../vite/shared/resolveVikeConfigInternal.js'
+import { getConfigValueSourceRelevantAnyEnv } from '../vite/plugins/pluginVirtualFiles/getConfigValueSourcesRelevant.js'
 import type { HookTimeout } from '../../shared-server-client/hooks/getHook.js'
 import { execHookSingleWithoutPageContext, isUserHookError } from '../../shared-server-client/hooks/execHook.js'
 import type { ApiOptions } from '../api/types.js'
@@ -92,6 +94,7 @@ type PageContextPrerendered = {
   pageId: string | null
   isRedirect?: true
   is404: boolean
+  _isSpaFallback?: true
 }
 type PrerenderedPageContexts = Record<string, PageContextPrerendered>
 
@@ -132,6 +135,7 @@ type FileType = Output[number]['fileType']
 
 type PageContext = Awaited<ReturnType<typeof createPageContextPrerendering>> & {
   _urlOriginalBeforeHook?: string
+  _isSpaFallback?: true
 }
 
 type PrerenderOptions = ApiOptions & {
@@ -249,6 +253,10 @@ async function runPrerender_(options: PrerenderOptions, trigger: PrerenderTrigge
   // Allow user to duplicate the list of `pageContext` for i18n
   // https://vike.dev/onPrerenderStart
   await callOnPrerenderStartHook(prerenderContext, globalContext)
+
+  // Create `pageContext` for the SPA fallback of parameterized routes
+  const urlListSpaFallback = getUrlListSpaFallback(globalContext, vikeConfig._pageConfigs, doNotPrerenderList)
+  await createPageContexts(urlListSpaFallback, prerenderContext, globalContext, concurrencyLimit, false, true)
 
   let prerenderedCount = 0
   // Write files as soon as pages finish rendering (instead of writing all files at once only after all pages have rendered).
@@ -454,6 +462,39 @@ function getUrlList404(globalContext: GlobalContextServerInternal): UrlListEntry
   }
   return urlList
 }
+// /product/@id => /product/__spa-fallback
+function getUrlListSpaFallback(
+  globalContext: GlobalContextServerInternal,
+  pageConfigs: PageConfigBuildTime[],
+  doNotPrerenderList: DoNotPrerenderList,
+): UrlListEntry[] {
+  const urlList: UrlListEntry[] = []
+  globalContext._pageRoutes.forEach((pageRoute) => {
+    const { pageId } = pageRoute
+    if (doNotPrerenderList.find((p) => p.pageId === pageId)) return
+    if (!('routeString' in pageRoute)) return
+    const { routeString } = pageRoute
+    const { numberOfParams, numberOfGlobs } = analyzeRouteString(routeString)
+    if (numberOfParams !== 1 || numberOfGlobs !== 0) return
+    const lastSlash = routeString.lastIndexOf('/')
+    if (!routeString.startsWith('@', lastSlash + 1)) return
+    const pageConfig = pageConfigs.find((p) => p.pageId === pageId)
+    if (!pageConfig || !isRenderedOnlyOnClient(pageConfig)) return
+    urlList.push({ urlOriginal: `${routeString.slice(0, lastSlash)}/__spa-fallback`, pageId })
+  })
+  return urlList
+}
+function isRenderedOnlyOnClient(pageConfig: PageConfigBuildTime): boolean {
+  const isTrue = (configName: 'clientRouting' | 'isClientRuntimeLoaded' | 'hasServerOnlyHook') =>
+    getConfigValueBuildTime(pageConfig, configName, 'boolean')?.value === true
+  if (!isTrue('clientRouting') || !isTrue('isClientRuntimeLoaded') || isTrue('hasServerOnlyHook')) return false
+  // `ssr: false`
+  if (getConfigValueSourceRelevantAnyEnv('Page', pageConfig)?.configEnv.server !== false) return false
+  // hasServerOnlyHook doesn't include `.ssr.js` hooks
+  return (['data', 'onBeforeRender'] as const).every(
+    (hookName) => getConfigValueSourceRelevantAnyEnv(hookName, pageConfig)?.configEnv.client !== false,
+  )
+}
 
 type UrlListEntry = {
   urlOriginal: string
@@ -465,6 +506,7 @@ async function createPageContexts(
   globalContext: GlobalContextServerInternal,
   concurrencyLimit: PLimit,
   is404: boolean,
+  isSpaFallback = false,
 ) {
   await Promise.all(
     urlList.map(({ urlOriginal, pageId }) =>
@@ -480,6 +522,7 @@ async function createPageContexts(
           is404,
           pageId,
           null,
+          isSpaFallback,
         )
         prerenderContext.pageContexts.push(pageContext)
       }),
@@ -494,6 +537,7 @@ async function createPageContextPrerendering(
   is404: boolean,
   pageId: string | undefined,
   providedByHook: ProvidedByHook,
+  isSpaFallback = false,
 ) {
   const requestId = ++prerenderContext._requestIdCounter
   const pageContextInit = {
@@ -515,9 +559,16 @@ async function createPageContextPrerendering(
     is404,
     isErrorPage: is404,
   })
+  if (isSpaFallback) {
+    objectAssign(pageContext, {
+      _isSpaFallback: true as const,
+      // The route parameters are unknown => data() and onBeforeRender() are called only on the client-side
+      _pageContextAlreadyProvidedByOnPrerenderHook: true as const,
+    })
+  }
 
   try {
-    if (!is404) {
+    if (!is404 && !isSpaFallback) {
       const pageContextFromRoute = route(pageContext)
       assert(hasProp(pageContextFromRoute, 'pageId', 'null') || hasProp(pageContextFromRoute, 'pageId', 'string')) // Help TS
       assertRouteMatch(pageContextFromRoute, pageContext)
@@ -715,11 +766,21 @@ async function prerenderPages(
         try {
           res = await prerenderPage(pageContextBeforeRender)
         } catch (err) {
-          setErrorUrl(err, pageContextBeforeRender.urlOriginal)
+          const { urlOriginal, pageId, _isSpaFallback } = pageContextBeforeRender
+          if (_isSpaFallback) {
+            assertWarning(
+              false,
+              `Skipped generating ${pc.cyan(`${urlOriginal}.html`)} because rendering ${pc.cyan(pageId)} without route parameters nor data failed: ${isObject(err) ? err.message : err}`,
+              { onlyOnce: true },
+            )
+            return
+          }
+          setErrorUrl(err, urlOriginal)
           throw err
         }
         const { documentHtml, content, pageContext } = res
-        const pageContextSerialized = pageContext.is404 ? null : res.pageContextSerialized
+        const pageContextSerialized =
+          pageContext.is404 || pageContextBeforeRender._isSpaFallback ? null : res.pageContextSerialized
         await onComplete({
           pageContext,
           htmlString: documentHtml,
@@ -804,7 +865,7 @@ async function write(
 
   let fileUrl: string
   if (fileType === 'HTML') {
-    const doNotCreateExtraDirectory = prerenderContext._noExtraDir ?? pageContext.is404
+    const doNotCreateExtraDirectory = pageContext._isSpaFallback || (prerenderContext._noExtraDir ?? pageContext.is404)
     fileUrl = urlToFile(urlOriginal, '.html', doNotCreateExtraDirectory)
   } else if (fileType === 'JSON') {
     fileUrl = getPageContextRequestUrl(urlOriginal)
